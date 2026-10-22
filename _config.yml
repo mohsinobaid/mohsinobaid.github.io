@@ -79,7 +79,7 @@ google_analytics: "G-DDGGP08HNN"
 
 # Sidebar settings
 sidebar: true # whether or not using Sidebar.
-sidebar-about-description: "Mohsin Qureshi <br> Data Engineer"
+sidebar-about-description: "Mohsin Qureshi <br> AI Software Engineer"
 sidebar-avatar: https://github.com/mohsinobaid.png # use absolute URL, seeing it's used in both `/` and `/about/`
 
 # Featured Tags
