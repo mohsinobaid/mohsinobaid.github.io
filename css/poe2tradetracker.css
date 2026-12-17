@@ -46,7 +46,9 @@
 .poe-card { display: flex; flex-direction: column; gap: 12px; }
 .poe-card-head { display: flex; align-items: center; gap: 14px; }
 .poe-card-head > div { min-width: 0; }
-.poe-card img { width: 64px; height: 64px; object-fit: contain; flex: none; }
+.poe-icon { position: relative; flex: none; width: 64px; height: 64px; }
+.poe-card img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.poe-tier { position: absolute; right: -4px; bottom: -4px; width: 24px; height: 24px; line-height: 24px; text-align: center; font-size: 14px; font-weight: 700; color: #1b1408; background: var(--gold); border-radius: 50%; }
 .poe-last { overflow-wrap: anywhere; }
 .poe-state { color: var(--dim); font-size: 14px; }
 .poe-picks { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; align-content: flex-start; }

@@ -2,15 +2,24 @@
 // project URL and key, otherwise in this browser's localStorage.
 
 const SUPABASE = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
+// [id, name, picture, tier]. The game reuses one picture for every tier of
+// Exalted and Chaos Orbs, so those show their tier number too.
 const ORBS = [
-  ['exalted', 'Exalted Orb'],
-  ['divine', 'Divine Orb'],
-  ['annulment', 'Orb of Annulment'],
-  ['chance', 'Orb of Chance'],
-  ['greater-jewellers', "Greater Jeweller's Orb"],
-  ['perfect-jewellers', "Perfect Jeweller's Orb"],
+  ['exalted-2', 'Greater Exalted Orb', 'exalted', 2],
+  ['exalted-3', 'Perfect Exalted Orb', 'exalted', 3],
+  ['chaos-2', 'Greater Chaos Orb', 'chaos', 2],
+  ['chaos-3', 'Perfect Chaos Orb', 'chaos', 3],
+  ['divine', 'Divine Orb', 'divine'],
+  ['fracturing', 'Fracturing Orb', 'fracturing'],
+  ['annulment', 'Orb of Annulment', 'annulment'],
+  ['chance', 'Orb of Chance', 'chance'],
+  ['greater-jewellers', "Greater Jeweller's Orb", 'greater-jewellers'],
+  ['perfect-jewellers', "Perfect Jeweller's Orb", 'perfect-jewellers'],
 ];
-const ORB_NAME = Object.fromEntries(ORBS);
+const ORB_NAME = {
+  ...Object.fromEntries(ORBS),
+  exalted: 'Exalted Orb', // no longer tracked, but older sessions have it in their history
+};
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0 or 1
 const CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
 const LOG_LIMIT = 50;
@@ -242,7 +251,7 @@ function ago(time) {
   return new Date(time).toLocaleDateString();
 }
 
-function orbCard([orb, name]) {
+function orbCard([orb, name, picture, tier]) {
   const players = playerList(session);
   const left = missing(session, orb);
   const got = received(session, orb);
@@ -257,7 +266,9 @@ function orbCard([orb, name]) {
 
   return h('article', { className: 'poe-card', 'data-orb': orb },
     h('div', { className: 'poe-card-head' },
-      h('img', { src: `${root.dataset.img}${orb}.png`, alt: '' }),
+      h('span', { className: 'poe-icon' },
+        h('img', { src: `${root.dataset.img}${picture}.png`, alt: '' }),
+        tier ? h('span', { className: 'poe-tier', 'aria-hidden': 'true' }, tier) : null),
       h('div', {},
         h('h3', {}, name),
         h('p', { className: 'poe-last' }, last ? h('span', {}, 'Last: ', h('strong', {}, last.name), `, ${ago(last.at)}`) : 'Last: nobody'))),
@@ -377,7 +388,7 @@ async function receive(data) {
     const next = incoming.shift();
     const newest = (next.log || [])[0];
     const fresh = session && newest && !(session.log || []).some((e) => e.id === newest.id);
-    if (fresh && newest.number && !document.hidden) {
+    if (fresh && newest.number && !document.hidden && ORBS.some(([id]) => id === newest.orb)) {
       // Show the session as it was just before this roll until the number lands.
       const before = structuredClone(next);
       undo(before, newest.id);
