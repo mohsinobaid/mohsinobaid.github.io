@@ -53,6 +53,16 @@ const playerList = (s) => Object.entries(s.players || {})
 const received = (s, orb) => (s.orbs && s.orbs[orb] && s.orbs[orb].got) || {};
 const missing = (s, orb) => playerList(s).filter((p) => !received(s, orb)[p.id]);
 
+// Splits 1-100 evenly between the players who can win the next roll. Numbers
+// left over (100 with three players) belong to nobody and are rerolled.
+function allocate(s, orb) {
+  const left = missing(s, orb);
+  const pool = left.length ? left : playerList(s);
+  const size = Math.floor(100 / pool.length);
+  return pool.map((p, i) => ({ id: p.id, name: p.name, from: i * size + 1, to: (i + 1) * size }));
+}
+const holder = (ranges, number) => ranges.find((x) => number >= x.from && number <= x.to);
+
 function cleanName(s, raw) {
   const name = raw.trim().replace(/\s+/g, ' ').slice(0, 24);
   if (!name) throw new Error('Enter a player name.');
@@ -63,6 +73,7 @@ function cleanName(s, raw) {
 }
 
 function addPlayer(s, raw) {
+  if (playerList(s).length >= 100) throw new Error('A session can have up to 100 players.');
   const name = cleanName(s, raw);
   const newest = Math.max(0, ...playerList(s).map((p) => p.at));
   s.players = { ...s.players, [randomId(8)]: { name, at: Math.max(Date.now(), newest + 1) } };
@@ -74,7 +85,7 @@ function removePlayer(s, id) {
   for (const [orb] of ORBS) delete received(s, orb)[id];
 }
 
-function award(s, orb, pid, how) {
+function award(s, orb, pid, how, rolled) {
   const player = s.players && s.players[pid];
   if (!player) throw new Error('That player is no longer in the session.');
   const prev = received(s, orb);
@@ -82,13 +93,19 @@ function award(s, orb, pid, how) {
   const at = Date.now();
   got[pid] = at;
   s.orbs = { ...s.orbs, [orb]: { got } };
-  s.log = [{ id: randomId(8), orb, pid, name: player.name, how, at, prev }, ...(s.log || [])].slice(0, LOG_LIMIT);
+  s.log = [{ id: randomId(8), orb, pid, name: player.name, how, at, prev, ...rolled }, ...(s.log || [])].slice(0, LOG_LIMIT);
 }
 
 function roll(s, orb) {
-  const left = missing(s, orb);
-  const pool = left.length ? left : playerList(s);
-  award(s, orb, pool[randomInt(pool.length)].id, 'roll');
+  const ranges = allocate(s, orb);
+  if (ranges.length === 1) return award(s, orb, ranges[0].id, 'roll'); // only one player left
+  let number;
+  let won;
+  do {
+    number = randomInt(100) + 1;
+    won = holder(ranges, number);
+  } while (!won);
+  award(s, orb, won.id, 'roll', { number, from: won.from, to: won.to });
 }
 
 function undo(s, expectedId) {
@@ -195,7 +212,8 @@ let session = null;
 let online = false;
 let busy = false;
 let stopWatching = () => {};
-let seenEvent; // id of the newest event already shown; undefined until first load
+let incoming = []; // updates waiting for the current roll animation to finish
+let rolling = null; // { orb, number } while the numbers are spinning
 let drafts = { players: {} };
 let armedRemoval = null;
 
@@ -229,7 +247,10 @@ function orbCard([orb, name]) {
   const left = missing(session, orb);
   const got = received(session, orb);
   const last = (session.log || []).find((e) => e.orb === orb);
-  const off = busy || !online;
+  const off = busy || !online || !!rolling;
+  const ranges = allocate(session, orb);
+  const top = ranges[ranges.length - 1].to;
+  const spin = rolling && rolling.orb === orb ? rolling : null;
   const state = left.length === players.length ? 'No one has received this yet.'
     : left.length ? `${players.length - left.length} of ${players.length} received`
       : 'Everyone has one. The next one starts a new round.';
@@ -242,14 +263,24 @@ function orbCard([orb, name]) {
         h('p', { className: 'poe-last' }, last ? h('span', {}, 'Last: ', h('strong', {}, last.name), `, ${ago(last.at)}`) : 'Last: nobody'))),
     h('p', { className: 'poe-state' }, state),
     h('div', { className: 'poe-picks', role: 'group', 'aria-label': `Who picked up ${name}?` },
-      ...players.map((p) => h('button', {
+      ...players.map((p) => {
+        const range = ranges.find((x) => x.id === p.id);
+        return h('button', {
         type: 'button',
         className: 'poe-pick' + (got[p.id] ? ' is-got' : ''),
         disabled: off,
         title: `Record that ${p.name} picked this up`,
         'data-key': `${orb}/${p.id}`,
         onclick: () => act((s) => award(s, orb, p.id, 'pickup')),
-      }, (got[p.id] ? '✓ ' : '') + p.name))),
+      }, (got[p.id] ? '✓ ' : '') + p.name,
+      range && ranges.length > 1 ? h('span', { className: 'poe-range', 'data-from': range.from, 'data-to': range.to }, `${range.from}–${range.to}`) : null);
+      }),
+      top < 100 ? h('span', { className: 'poe-reroll' }, top === 99 ? '100 rerolls' : `${top + 1}–100 reroll`) : null),
+    h('div', { className: 'poe-roll' + (spin ? ' is-rolling' : '') },
+      h('span', { className: 'poe-number', 'aria-hidden': String(!!spin) }, spin ? spin.number : (last && last.number) || '–'),
+      h('span', {}, spin ? 'Rolling…'
+        : last && last.number ? `${last.name} won with ${last.from}–${last.to}`
+          : last && last.how === 'roll' ? `${last.name} was the only one left` : 'Rolls a number from 1 to 100')),
     h('button', {
       type: 'button', className: 'poe-btn poe-primary', disabled: off, 'data-key': `${orb}/roll`,
       onclick: () => act((s) => roll(s, orb)),
@@ -297,41 +328,84 @@ function render() {
     act((s) => removePlayer(s, id));
   }, playerList(session).length > 2);
   $('grid').replaceChildren(...ORBS.map(orbCard));
-  $('undo').disabled = busy || !online || !log.length;
+  $('undo').disabled = busy || !online || !!rolling || !log.length;
   $('log').replaceChildren(...(log.length ? log.map((e) => h('li', {},
-    h('strong', {}, e.name), ` ${e.how === 'roll' ? 'won' : 'picked up'} ${ORB_NAME[e.orb]}`,
+    h('strong', {}, e.name), ` ${e.how === 'roll' ? 'won' : 'picked up'} ${ORB_NAME[e.orb]}${e.number ? ` (rolled ${e.number})` : ''}`,
     h('time', {}, ago(e.at)))) : [h('li', {}, 'Nothing yet. Pickups and rolls appear here.')]));
+  if (rolling) paintRoll();
   if (focused) {
     const again = root.querySelector(`[data-key="${focused}"]`);
     if (again) again.focus();
   }
 }
 
-// Shows the newest event on every device, not just the one that clicked.
-function announce() {
-  const newest = (session.log || [])[0];
-  const id = newest ? newest.id : null;
-  const isNew = seenEvent !== undefined && id !== seenEvent;
-  seenEvent = id;
-  if (!isNew) return;
-  // An undo exposes an older event, so only announce fresh ones.
-  const fresh = newest && Date.now() - newest.at < 60000 && !announce.done.has(id);
-  $('result').textContent = fresh
-    ? `${newest.name} ${newest.how === 'roll' ? 'wins' : 'picked up'} the ${ORB_NAME[newest.orb]}` : '';
-  if (fresh) {
-    announce.done.add(id);
-    const card = root.querySelector(`[data-orb="${newest.orb}"]`);
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// Updates the spinning number and highlights whoever holds it.
+function paintRoll() {
+  const card = root.querySelector(`[data-orb="${rolling.orb}"]`);
+  card.querySelector('.poe-number').textContent = rolling.number;
+  for (const el of card.querySelectorAll('.poe-range')) {
+    const hit = rolling.number >= +el.dataset.from && rolling.number <= +el.dataset.to;
+    el.parentElement.classList.toggle('is-hit', hit);
+  }
+}
+
+async function spinTo(event, active) {
+  const length = 2400;
+  // With reduced motion on, the numbers still change but without rapid flicker.
+  const fastest = matchMedia('(prefers-reduced-motion: reduce)').matches ? 200 : 45;
+  const start = performance.now();
+  for (let t = 0; t < 1 && active(); t = (performance.now() - start) / length) {
+    let number;
+    do number = randomInt(100) + 1; while (number === rolling.number);
+    rolling.number = number;
+    paintRoll();
+    await wait(fastest + 260 * t ** 3); // slows down towards the end
+  }
+  if (!active()) return;
+  rolling.number = event.number;
+  paintRoll();
+  await wait(900);
+}
+
+// Every device gets here for every change, so everyone sees the same roll.
+async function receive(data) {
+  incoming.push(data);
+  if (rolling) return;
+  while (incoming.length) {
+    const next = incoming.shift();
+    const newest = (next.log || [])[0];
+    const fresh = session && newest && !(session.log || []).some((e) => e.id === newest.id);
+    if (fresh && newest.number && !document.hidden) {
+      // Show the session as it was just before this roll until the number lands.
+      const before = structuredClone(next);
+      undo(before, newest.id);
+      session = before;
+      const mine = rolling = { orb: newest.orb, number: 0 };
+      $('result').textContent = '';
+      render();
+      await spinTo(newest, () => rolling === mine);
+      if (rolling !== mine) return; // left or switched session
+      rolling = null;
+    }
+    session = next;
+    render();
+    $('result').textContent = !fresh ? '' : newest.number
+      ? `${newest.name} wins the ${ORB_NAME[newest.orb]} with ${newest.number}`
+      : `${newest.name} ${newest.how === 'roll' ? 'gets' : 'picked up'} the ${ORB_NAME[newest.orb]}`;
+    const card = fresh && root.querySelector(`[data-orb="${newest.orb}"]`);
     if (card) card.classList.add('is-new');
   }
 }
-announce.done = new Set();
 
 function open(next) {
   stopWatching();
   stopWatching = () => {};
   code = next;
   session = null;
-  seenEvent = undefined;
+  incoming = [];
+  rolling = null;
   armedRemoval = null;
   online = false;
   $('result').textContent = '';
@@ -347,10 +421,8 @@ function open(next) {
       if (code !== opened) return;
       // Deferred so a missing session can't call open() before watch() returns.
       if (!data) return void setTimeout(() => code === opened && fail(`Session ${opened} was not found.`, true));
-      session = data;
       localStorage.setItem(LAST_KEY, opened);
-      render();
-      announce();
+      receive(data);
     }, (on) => { online = on; render(); }, (e) => fail('Could not load the session: ' + e.message));
   }
   render();
@@ -428,7 +500,7 @@ try {
     ? 'Create a session, then share the link so everyone sees the same tracker.'
     : 'Create a session to start tracking. It is saved in this browser.';
   addEventListener('hashchange', route);
-  setInterval(() => { if (session && !busy) render(); }, 60000); // keep "min ago" current
+  setInterval(() => { if (session && !busy && !rolling) render(); }, 60000); // keep "min ago" current
   route();
 } catch (e) {
   $('loading').hidden = true;

@@ -53,6 +53,14 @@
 .poe-pick { min-height: 40px; padding: 0 12px; color: var(--ink); background: #2a251f; border: 1px solid transparent; overflow-wrap: anywhere; }
 .poe-pick:hover:enabled { border-color: var(--gold); }
 .poe-pick.is-got { background: #26392a; color: #b9e0bf; }
+.poe-range { margin-left: 8px; font-size: 14px; color: var(--gold); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.poe .poe-pick.is-hit { border-color: var(--gold); background: #4a3c1e; opacity: 1; }
+.poe .poe-card:has(.is-rolling) .poe-pick { opacity: 1; }
+.poe-reroll { align-self: center; color: var(--dim); font-size: 14px; }
+.poe-roll { display: flex; align-items: center; gap: 12px; min-height: 48px; color: var(--dim); font-size: 14px; }
+.poe-roll > :last-child { min-width: 0; overflow-wrap: anywhere; }
+.poe-number { flex: none; width: 72px; font-size: 36px; line-height: 48px; font-weight: 700; text-align: center; color: var(--ink); background: #12100e; border-radius: 4px; font-variant-numeric: tabular-nums; }
+.poe-roll.is-rolling .poe-number { color: var(--gold); }
 .poe-card.is-new { animation: poe-new 1.6s ease-out; }
 @keyframes poe-new { from { border-color: var(--gold); background: #4a3c1e; } }
 
