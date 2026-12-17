@@ -1,0 +1,437 @@
+// PoE2 Trade Tracker. Sessions live in Supabase when the page has a
+// project URL and key, otherwise in this browser's localStorage.
+
+const SUPABASE = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
+const ORBS = [
+  ['exalted', 'Exalted Orb'],
+  ['divine', 'Divine Orb'],
+  ['annulment', 'Orb of Annulment'],
+  ['chance', 'Orb of Chance'],
+  ['greater-jewellers', "Greater Jeweller's Orb"],
+  ['perfect-jewellers', "Perfect Jeweller's Orb"],
+];
+const ORB_NAME = Object.fromEntries(ORBS);
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0 or 1
+const CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
+const LOG_LIMIT = 50;
+const LAST_KEY = 'poe2tracker:last';
+
+const $ = (id) => document.getElementById('poe-' + id);
+const root = document.getElementById('poe');
+
+// ---------- helpers ----------
+
+function randomInt(n) {
+  // Rejection sampling, so every player has exactly the same chance.
+  const limit = Math.floor(2 ** 32 / n) * n;
+  const buf = new Uint32Array(1);
+  do crypto.getRandomValues(buf); while (buf[0] >= limit);
+  return buf[0] % n;
+}
+const randomId = (len) => Array.from({ length: len }, () => ALPHABET[randomInt(32)]).join('');
+
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k in el) el[k] = v; else el.setAttribute(k, v);
+  }
+  el.append(...children.filter((c) => c != null));
+  return el;
+}
+
+function showError(message) {
+  $('error').textContent = message || '';
+  $('error').hidden = !message;
+}
+
+// ---------- session rules (each takes the session and edits it) ----------
+
+const playerList = (s) => Object.entries(s.players || {})
+  .map(([id, p]) => ({ id, ...p }))
+  .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
+
+const received = (s, orb) => (s.orbs && s.orbs[orb] && s.orbs[orb].got) || {};
+const missing = (s, orb) => playerList(s).filter((p) => !received(s, orb)[p.id]);
+
+function cleanName(s, raw) {
+  const name = raw.trim().replace(/\s+/g, ' ').slice(0, 24);
+  if (!name) throw new Error('Enter a player name.');
+  if (playerList(s).some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+    throw new Error(`${name} is already in the list.`);
+  }
+  return name;
+}
+
+function addPlayer(s, raw) {
+  const name = cleanName(s, raw);
+  const newest = Math.max(0, ...playerList(s).map((p) => p.at));
+  s.players = { ...s.players, [randomId(8)]: { name, at: Math.max(Date.now(), newest + 1) } };
+}
+
+function removePlayer(s, id) {
+  if (playerList(s).length <= 2) throw new Error('A session needs at least two players.');
+  delete s.players[id];
+  for (const [orb] of ORBS) delete received(s, orb)[id];
+}
+
+function award(s, orb, pid, how) {
+  const player = s.players && s.players[pid];
+  if (!player) throw new Error('That player is no longer in the session.');
+  const prev = received(s, orb);
+  const got = missing(s, orb).length ? { ...prev } : {}; // everyone has it: new round
+  const at = Date.now();
+  got[pid] = at;
+  s.orbs = { ...s.orbs, [orb]: { got } };
+  s.log = [{ id: randomId(8), orb, pid, name: player.name, how, at, prev }, ...(s.log || [])].slice(0, LOG_LIMIT);
+}
+
+function roll(s, orb) {
+  const left = missing(s, orb);
+  const pool = left.length ? left : playerList(s);
+  award(s, orb, pool[randomInt(pool.length)].id, 'roll');
+}
+
+function undo(s, expectedId) {
+  const [last, ...rest] = s.log || [];
+  if (!last || last.id !== expectedId) throw new Error('Someone else just changed the session. Check the history and try again.');
+  const got = Object.fromEntries(Object.entries(last.prev || {}).filter(([id]) => s.players[id]));
+  s.orbs = { ...s.orbs, [last.orb]: { got } };
+  s.log = rest;
+}
+
+// ---------- storage: both stores offer create, update and watch ----------
+
+function localStore() {
+  const key = (code) => 'poe2tracker:session:' + code;
+  const read = (code) => JSON.parse(localStorage.getItem(key(code)));
+  let notify = () => {};
+  return {
+    live: false,
+    async create(code, session) { localStorage.setItem(key(code), JSON.stringify(session)); },
+    async update(code, change) {
+      const s = read(code);
+      if (!s) throw new Error('This session no longer exists.');
+      change(s);
+      localStorage.setItem(key(code), JSON.stringify(s));
+      notify();
+    },
+    watch(code, onData, onStatus) {
+      const onStorage = (e) => { if (e.key === key(code)) notify(); };
+      notify = () => onData(read(code));
+      addEventListener('storage', onStorage);
+      onStatus(true);
+      notify();
+      return () => { removeEventListener('storage', onStorage); notify = () => {}; };
+    },
+  };
+}
+
+async function supabaseStore(url, key) {
+  const { createClient } = await import(SUPABASE);
+  const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  let publish = () => {};
+
+  async function call(fn, args) {
+    const { data, error } = await client.rpc(fn, args);
+    if (error) throw new Error(error.message || 'The database could not be reached.');
+    return data;
+  }
+  const load = (code) => call('poe2_load', { p_code: code });
+  const save = (code, version, data) => call('poe2_save', { p_code: code, p_version: version, p_data: data });
+
+  return {
+    live: true,
+    async create(code, session) {
+      if (!await save(code, 0, session)) throw new Error('That code is taken. Try again.');
+    },
+    async update(code, change) {
+      // Saving fails if someone else saved first, so reload and reapply.
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const row = await load(code);
+        if (!row) throw new Error('This session no longer exists.');
+        change(row.data);
+        if (await save(code, row.version, row.data)) {
+          publish(code, { version: row.version + 1, data: row.data });
+          return;
+        }
+      }
+      throw new Error('The session is busy. Try again.');
+    },
+    watch(code, onData, onStatus, onError) {
+      let shown = 0;
+      let stopped = false;
+      const show = (row) => {
+        if (stopped || (row && row.version <= shown)) return; // replies can arrive out of order
+        if (row) shown = row.version;
+        onData(row && row.data);
+      };
+      const refresh = () => load(code).then(show, (e) => { if (!stopped && !shown) onError(e); });
+      publish = (changed, row) => { if (changed === code) show(row); };
+      const onVisible = () => { if (!document.hidden) refresh(); };
+      document.addEventListener('visibilitychange', onVisible);
+      const channel = client.channel('poe2:' + code)
+        .on('broadcast', { event: 'changed' }, refresh)
+        .subscribe((status) => {
+          if (stopped) return;
+          onStatus(status === 'SUBSCRIBED');
+          if (status === 'SUBSCRIBED') refresh(); // catch up on anything missed
+        });
+      refresh();
+      return () => {
+        stopped = true;
+        publish = () => {};
+        document.removeEventListener('visibilitychange', onVisible);
+        client.removeChannel(channel);
+      };
+    },
+  };
+}
+
+// ---------- app ----------
+
+let store;
+let code = null;
+let session = null;
+let online = false;
+let busy = false;
+let stopWatching = () => {};
+let seenEvent; // id of the newest event already shown; undefined until first load
+let drafts = { players: {} };
+let armedRemoval = null;
+
+async function act(change) {
+  if (busy) return false;
+  busy = true;
+  showError();
+  render();
+  try {
+    await store.update(code, change);
+    return true;
+  } catch (e) {
+    showError(e.message);
+    return false;
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+function ago(time) {
+  const min = Math.floor((Date.now() - time) / 60000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  if (min < 1440) return `${Math.floor(min / 60)} h ago`;
+  return new Date(time).toLocaleDateString();
+}
+
+function orbCard([orb, name]) {
+  const players = playerList(session);
+  const left = missing(session, orb);
+  const got = received(session, orb);
+  const last = (session.log || []).find((e) => e.orb === orb);
+  const off = busy || !online;
+  const state = left.length === players.length ? 'No one has received this yet.'
+    : left.length ? `${players.length - left.length} of ${players.length} received`
+      : 'Everyone has one. The next one starts a new round.';
+
+  return h('article', { className: 'poe-card', 'data-orb': orb },
+    h('div', { className: 'poe-card-head' },
+      h('img', { src: `${root.dataset.img}${orb}.png`, alt: '' }),
+      h('div', {},
+        h('h3', {}, name),
+        h('p', { className: 'poe-last' }, last ? h('span', {}, 'Last: ', h('strong', {}, last.name), `, ${ago(last.at)}`) : 'Last: nobody'))),
+    h('p', { className: 'poe-state' }, state),
+    h('div', { className: 'poe-picks', role: 'group', 'aria-label': `Who picked up ${name}?` },
+      ...players.map((p) => h('button', {
+        type: 'button',
+        className: 'poe-pick' + (got[p.id] ? ' is-got' : ''),
+        disabled: off,
+        title: `Record that ${p.name} picked this up`,
+        'data-key': `${orb}/${p.id}`,
+        onclick: () => act((s) => award(s, orb, p.id, 'pickup')),
+      }, (got[p.id] ? '✓ ' : '') + p.name))),
+    h('button', {
+      type: 'button', className: 'poe-btn poe-primary', disabled: off, 'data-key': `${orb}/roll`,
+      onclick: () => act((s) => roll(s, orb)),
+    }, left.length === 1 ? `Give to ${left[0].name}` : 'Pick a random player'));
+}
+
+function renderPlayers(target, players, onRemove, canRemove) {
+  target.replaceChildren(...players.map((p) => {
+    const armed = armedRemoval === p.id;
+    return h('li', {}, p.name, canRemove ? h('button', {
+      type: 'button',
+      className: 'poe-remove',
+      'aria-label': armed ? `Confirm removing ${p.name}` : `Remove ${p.name}`,
+      'data-key': `remove/${p.id}`,
+      onclick: () => onRemove(p.id),
+    }, armed ? 'Remove?' : '×') : null);
+  }));
+}
+
+function renderHome() {
+  const players = playerList(drafts);
+  renderPlayers($('drafts'), players, (id) => { delete drafts.players[id]; renderHome(); }, true);
+  $('create-btn').disabled = busy || players.length < 2;
+  const last = localStorage.getItem(LAST_KEY);
+  $('resume').hidden = !last;
+  $('resume').textContent = `Resume ${last}`;
+}
+
+function render() {
+  $('home').hidden = !!code;
+  $('session').hidden = !session;
+  $('loading').hidden = !code || !!session;
+  if (!code) return renderHome();
+  if (!session) return;
+
+  const focused = document.activeElement && document.activeElement.dataset.key;
+  const log = session.log || [];
+  $('session-code').textContent = code;
+  $('status').textContent = !store.live ? 'Saved on this device only' : online ? 'Live' : 'Reconnecting…';
+  $('status').className = online ? 'is-on' : 'is-off';
+  $('copy').hidden = !store.live;
+  renderPlayers($('players'), playerList(session), (id) => {
+    if (armedRemoval !== id) { armedRemoval = id; return render(); }
+    armedRemoval = null;
+    act((s) => removePlayer(s, id));
+  }, playerList(session).length > 2);
+  $('grid').replaceChildren(...ORBS.map(orbCard));
+  $('undo').disabled = busy || !online || !log.length;
+  $('log').replaceChildren(...(log.length ? log.map((e) => h('li', {},
+    h('strong', {}, e.name), ` ${e.how === 'roll' ? 'won' : 'picked up'} ${ORB_NAME[e.orb]}`,
+    h('time', {}, ago(e.at)))) : [h('li', {}, 'Nothing yet. Pickups and rolls appear here.')]));
+  if (focused) {
+    const again = root.querySelector(`[data-key="${focused}"]`);
+    if (again) again.focus();
+  }
+}
+
+// Shows the newest event on every device, not just the one that clicked.
+function announce() {
+  const newest = (session.log || [])[0];
+  const id = newest ? newest.id : null;
+  const isNew = seenEvent !== undefined && id !== seenEvent;
+  seenEvent = id;
+  if (!isNew) return;
+  // An undo exposes an older event, so only announce fresh ones.
+  const fresh = newest && Date.now() - newest.at < 60000 && !announce.done.has(id);
+  $('result').textContent = fresh
+    ? `${newest.name} ${newest.how === 'roll' ? 'wins' : 'picked up'} the ${ORB_NAME[newest.orb]}` : '';
+  if (fresh) {
+    announce.done.add(id);
+    const card = root.querySelector(`[data-orb="${newest.orb}"]`);
+    if (card) card.classList.add('is-new');
+  }
+}
+announce.done = new Set();
+
+function open(next) {
+  stopWatching();
+  stopWatching = () => {};
+  code = next;
+  session = null;
+  seenEvent = undefined;
+  armedRemoval = null;
+  online = false;
+  $('result').textContent = '';
+  if (code) {
+    const opened = code;
+    const fail = (message, forget) => {
+      if (forget && localStorage.getItem(LAST_KEY) === opened) localStorage.removeItem(LAST_KEY);
+      history.replaceState(null, '', location.pathname);
+      open(null);
+      showError(message);
+    };
+    stopWatching = store.watch(opened, (data) => {
+      if (code !== opened) return;
+      // Deferred so a missing session can't call open() before watch() returns.
+      if (!data) return void setTimeout(() => code === opened && fail(`Session ${opened} was not found.`, true));
+      session = data;
+      localStorage.setItem(LAST_KEY, opened);
+      render();
+      announce();
+    }, (on) => { online = on; render(); }, (e) => fail('Could not load the session: ' + e.message));
+  }
+  render();
+}
+
+function route() {
+  const wanted = location.hash.slice(1).toUpperCase();
+  showError();
+  if (wanted && !CODE_RE.test(wanted)) {
+    open(null);
+    showError('That session code is not valid. Codes have six letters and numbers.');
+  } else if ((wanted || null) !== code || !wanted) open(wanted || null);
+}
+
+function addDraft() {
+  try {
+    addPlayer(drafts, $('new-player').value);
+    $('new-player').value = '';
+    showError();
+  } catch (e) { showError(e.message); }
+  renderHome();
+  $('new-player').focus();
+}
+
+$('add-draft').onclick = addDraft;
+$('new-player').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addDraft(); } };
+
+$('create').onsubmit = async (e) => {
+  e.preventDefault();
+  if (busy || playerList(drafts).length < 2) return;
+  busy = true;
+  renderHome();
+  try {
+    const fresh = randomId(6);
+    await store.create(fresh, { created: Date.now(), players: drafts.players });
+    drafts = { players: {} };
+    location.hash = fresh;
+  } catch (err) {
+    showError('Could not create the session: ' + err.message);
+  } finally {
+    busy = false;
+    render();
+  }
+};
+
+$('join').onsubmit = (e) => {
+  e.preventDefault();
+  const wanted = $('code').value.trim().toUpperCase();
+  if (CODE_RE.test(wanted)) location.hash = wanted;
+  else showError('That session code is not valid. Codes have six letters and numbers.');
+};
+$('resume').onclick = () => { location.hash = localStorage.getItem(LAST_KEY); };
+$('leave').onclick = () => { location.hash = ''; };
+$('undo').onclick = () => {
+  const id = session.log[0].id;
+  act((s) => undo(s, id));
+};
+$('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(location.href);
+    $('copy').textContent = 'Link copied';
+  } catch { $('copy').textContent = 'Copy the address bar'; }
+  setTimeout(() => { $('copy').textContent = 'Copy invite link'; }, 2000);
+};
+$('add').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('add-name').value;
+  if (await act((s) => addPlayer(s, name))) $('add-name').value = '';
+};
+
+try {
+  const { url, key } = root.dataset;
+  store = url && key ? await supabaseStore(url, key) : localStore();
+  $('lede').textContent = store.live
+    ? 'Create a session, then share the link so everyone sees the same tracker.'
+    : 'Create a session to start tracking. It is saved in this browser.';
+  addEventListener('hashchange', route);
+  setInterval(() => { if (session && !busy) render(); }, 60000); // keep "min ago" current
+  route();
+} catch (e) {
+  $('loading').hidden = true;
+  showError('The tracker could not load. Check your connection and refresh.');
+  console.error(e);
+}

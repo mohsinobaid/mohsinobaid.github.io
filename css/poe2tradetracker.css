@@ -1,0 +1,68 @@
+.poe { --ink: #e9e1d2; --dim: #a89e8c; --gold: #d8b46a; --panel: #1d1a17; --line: #3a342c;
+  background: #12100e; color: var(--ink); min-height: 100vh; padding: 100px 20px 60px; font-size: 16px; line-height: 1.5; }
+.poe [hidden] { display: none !important; }
+.poe-wrap { max-width: 1080px; margin: 0 auto; }
+.poe h1 { font-size: 34px; margin: 0 0 16px; color: var(--gold); }
+.poe h2 { font-size: 20px; margin: 0 0 12px; }
+.poe h3 { font-size: 18px; margin: 0; }
+.poe p { margin: 0; }
+.poe ul, .poe ol { list-style: none; margin: 0; padding: 0; }
+.poe label { font-weight: 400; color: var(--dim); margin: 0 0 4px; }
+
+.poe input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; font-size: 16px; color: var(--ink); background: #12100e; border: 1px solid #6b6152; border-radius: 4px; }
+.poe input::placeholder { color: var(--dim); }
+.poe #poe-code { text-transform: uppercase; }
+.poe button { font: inherit; cursor: pointer; border-radius: 4px; }
+.poe button:disabled { opacity: .5; cursor: default; }
+.poe button:focus-visible, .poe input:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.poe-btn { min-height: 44px; padding: 0 16px; color: var(--ink); background: transparent; border: 1px solid #6b6152; white-space: nowrap; }
+.poe-btn:hover:enabled { border-color: var(--gold); }
+.poe .poe-primary { background: var(--gold); border-color: var(--gold); color: #1b1408; font-weight: 700; }
+.poe .poe-primary:hover:enabled { background: #e8c983; }
+.poe-row { display: flex; gap: 8px; }
+
+.poe-error { padding: 10px 14px; margin: 0 0 16px !important; border: 1px solid #c4604f; border-radius: 4px; color: #f3b3a7; }
+.poe-lede { margin-bottom: 24px !important; }
+.poe-start { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px; align-items: start; }
+.poe-panel, .poe-card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 20px; }
+.poe-panel .poe-players { margin: 12px 0; min-height: 36px; }
+.poe-hint { color: var(--dim); font-size: 14px; margin-top: 8px !important; }
+#poe-resume { margin-top: 12px; }
+
+.poe-players { display: flex; flex-wrap: wrap; gap: 8px; }
+.poe-players li { display: flex; align-items: center; min-height: 36px; padding: 0 12px; background: #2a251f; border-radius: 4px; overflow-wrap: anywhere; }
+.poe-remove { min-width: 36px; min-height: 36px; margin: 0 -12px 0 4px; background: none; border: 0; color: var(--dim); }
+.poe-remove:hover { color: #f3b3a7; }
+
+.poe-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.poe-bar strong { letter-spacing: .1em; color: var(--gold); }
+.poe-bar-actions { margin-left: auto; display: flex; gap: 8px; }
+#poe-status { color: var(--dim); }
+#poe-status.is-off { color: #f3b3a7; }
+.poe-roster { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 16px 0; }
+.poe .poe-result { min-height: 32px; margin-bottom: 12px; font-size: 20px; font-weight: 700; color: var(--gold); }
+
+.poe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+.poe-card { display: flex; flex-direction: column; gap: 12px; }
+.poe-card-head { display: flex; align-items: center; gap: 14px; }
+.poe-card-head > div { min-width: 0; }
+.poe-card img { width: 64px; height: 64px; object-fit: contain; flex: none; }
+.poe-last { overflow-wrap: anywhere; }
+.poe-state { color: var(--dim); font-size: 14px; }
+.poe-picks { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; align-content: flex-start; }
+.poe-pick { min-height: 40px; padding: 0 12px; color: var(--ink); background: #2a251f; border: 1px solid transparent; overflow-wrap: anywhere; }
+.poe-pick:hover:enabled { border-color: var(--gold); }
+.poe-pick.is-got { background: #26392a; color: #b9e0bf; }
+.poe-card.is-new { animation: poe-new 1.6s ease-out; }
+@keyframes poe-new { from { border-color: var(--gold); background: #4a3c1e; } }
+
+.poe-log-head { display: flex; justify-content: space-between; align-items: center; margin: 32px 0 8px; }
+.poe-log-head h2 { margin: 0; }
+.poe-log li { padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.poe-log time { float: right; color: var(--dim); font-size: 14px; }
+
+@media (max-width: 600px) {
+  .poe-bar-actions { margin-left: 0; }
+  .poe-roster .poe-row { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .poe-card.is-new { animation: none; } }

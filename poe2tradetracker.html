@@ -1,0 +1,78 @@
+---
+layout: default
+title: "PoE2 Trade Tracker"
+description: "Track who received which orb last, and roll for the next one."
+permalink: /poe2tradetracker/
+hide-in-nav: true
+# Supabase project URL and publishable (or anon) key. Both are safe to publish.
+# Never put a secret or service_role key here. Leave empty to keep sessions on one device.
+# Database setup: _doc/poe2tradetracker.sql
+supabase-url: "https://wkienibcvtquuczlqdtb.supabase.co"
+supabase-key: "sb_publishable_5ReZTO3cRvmJSpPy0l72jg_IWSht8u0"
+---
+
+<link rel="stylesheet" href="{{ site.baseurl }}/css/poe2tradetracker.css?v={{ site.time | date: '%s' }}">
+
+<main class="poe" id="poe" data-url="{{ page.supabase-url }}" data-key="{{ page.supabase-key }}" data-img="{{ site.baseurl }}/img/poe2/">
+  <div class="poe-wrap">
+    <h1>PoE2 Trade Tracker</h1>
+    <p class="poe-error" id="poe-error" role="alert" hidden></p>
+    <p id="poe-loading">Connecting to the session&hellip;</p>
+
+    <section id="poe-home" hidden>
+      <p class="poe-lede" id="poe-lede"></p>
+      <div class="poe-start">
+        <form class="poe-panel" id="poe-create" autocomplete="off">
+          <h2>New session</h2>
+          <label for="poe-new-player">Player name</label>
+          <div class="poe-row">
+            <input id="poe-new-player" type="text" maxlength="24">
+            <button type="button" class="poe-btn" id="poe-add-draft">Add</button>
+          </div>
+          <ul class="poe-players" id="poe-drafts"></ul>
+          <button type="submit" class="poe-btn poe-primary" id="poe-create-btn" disabled>Create session</button>
+          <p class="poe-hint">Add at least two players.</p>
+        </form>
+        <form class="poe-panel" id="poe-join" autocomplete="off">
+          <h2>Open a session</h2>
+          <label for="poe-code">Session code</label>
+          <div class="poe-row">
+            <input id="poe-code" type="text" maxlength="6" autocapitalize="characters" spellcheck="false">
+            <button type="submit" class="poe-btn">Open</button>
+          </div>
+          <button type="button" class="poe-btn" id="poe-resume" hidden></button>
+        </form>
+      </div>
+    </section>
+
+    <section id="poe-session" hidden>
+      <div class="poe-bar">
+        <span>Session <strong id="poe-session-code"></strong></span>
+        <span id="poe-status"></span>
+        <span class="poe-bar-actions">
+          <button type="button" class="poe-btn" id="poe-copy">Copy invite link</button>
+          <button type="button" class="poe-btn" id="poe-leave">Leave</button>
+        </span>
+      </div>
+
+      <div class="poe-roster">
+        <ul class="poe-players" id="poe-players" aria-label="Players"></ul>
+        <form class="poe-row" id="poe-add" autocomplete="off">
+          <input id="poe-add-name" type="text" maxlength="24" placeholder="Add a player" aria-label="New player name">
+          <button type="submit" class="poe-btn">Add</button>
+        </form>
+      </div>
+
+      <p class="poe-result" id="poe-result" aria-live="polite"></p>
+      <div class="poe-grid" id="poe-grid"></div>
+
+      <div class="poe-log-head">
+        <h2>History</h2>
+        <button type="button" class="poe-btn" id="poe-undo">Undo last</button>
+      </div>
+      <ol class="poe-log" id="poe-log"></ol>
+    </section>
+  </div>
+</main>
+
+<script type="module" src="{{ site.baseurl }}/js/poe2tradetracker.js?v={{ site.time | date: '%s' }}"></script>
