@@ -58,14 +58,16 @@ const playerList = (s) => Object.entries(s.players || {})
   .map(([id, p]) => ({ id, ...p }))
   .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
 
+// Players marked away are left out of rolls and don't count towards a full round.
+const activeList = (s) => playerList(s).filter((p) => !p.away);
 const received = (s, orb) => (s.orbs && s.orbs[orb] && s.orbs[orb].got) || {};
-const missing = (s, orb) => playerList(s).filter((p) => !received(s, orb)[p.id]);
+const missing = (s, orb) => activeList(s).filter((p) => !received(s, orb)[p.id]);
 
 // Splits 1-100 evenly between the players who can win the next roll. Numbers
 // left over (100 with three players) belong to nobody and are rerolled.
 function allocate(s, orb) {
   const left = missing(s, orb);
-  const pool = left.length ? left : playerList(s);
+  const pool = left.length ? left : activeList(s);
   const size = Math.floor(100 / pool.length);
   return pool.map((p, i) => ({ id: p.id, name: p.name, from: i * size + 1, to: (i + 1) * size }));
 }
@@ -89,8 +91,25 @@ function addPlayer(s, raw) {
 
 function removePlayer(s, id) {
   if (playerList(s).length <= 2) throw new Error('A session needs at least two players.');
+  if (!s.players[id].away && activeList(s).length <= 1) throw new Error('At least one player must be here.');
   delete s.players[id];
+  if (s.counts) delete s.counts[id];
   for (const [orb] of ORBS) delete received(s, orb)[id];
+}
+
+function setAway(s, id, away) {
+  const player = s.players[id];
+  if (!player) throw new Error('That player is no longer in the session.');
+  if (away && !player.away && activeList(s).length <= 1) throw new Error('At least one player must be here.');
+  if (away) player.away = true; else delete player.away;
+}
+
+// How many of each orb every player has received this session.
+function count(s, pid, orb, change) {
+  const mine = { ...(s.counts && s.counts[pid]) };
+  mine[orb] = (mine[orb] || 0) + change;
+  if (mine[orb] <= 0) delete mine[orb];
+  s.counts = { ...s.counts, [pid]: mine };
 }
 
 function award(s, orb, pid, how, rolled) {
@@ -101,7 +120,8 @@ function award(s, orb, pid, how, rolled) {
   const at = Date.now();
   got[pid] = at;
   s.orbs = { ...s.orbs, [orb]: { got } };
-  s.log = [{ id: randomId(8), orb, pid, name: player.name, how, at, prev, ...rolled }, ...(s.log || [])].slice(0, LOG_LIMIT);
+  count(s, pid, orb, 1);
+  s.log = [{ id: randomId(8), orb, pid, name: player.name, how, at, prev, counted: true, ...rolled }, ...(s.log || [])].slice(0, LOG_LIMIT);
 }
 
 function roll(s, orb) {
@@ -129,6 +149,7 @@ function undo(s, expectedId) {
   if (!last || last.id !== expectedId) throw new Error('Someone else just changed the session. Check the history and try again.');
   const got = Object.fromEntries(Object.entries(last.prev || {}).filter(([id]) => s.players[id]));
   s.orbs = { ...s.orbs, [last.orb]: { got } };
+  if (last.counted && s.players[last.pid]) count(s, last.pid, last.orb, -1);
   s.log = rest;
 }
 
@@ -260,6 +281,7 @@ function ago(time) {
 
 function orbCard([orb, name, picture, tier]) {
   const players = playerList(session);
+  const here = activeList(session);
   const left = missing(session, orb);
   const got = received(session, orb);
   const last = (session.log || []).find((e) => e.orb === orb && e.how !== 'clear');
@@ -268,8 +290,8 @@ function orbCard([orb, name, picture, tier]) {
   const ranges = allocate(session, orb);
   const top = ranges[ranges.length - 1].to;
   const spin = rolling && rolling.orb === orb ? rolling : null;
-  const state = left.length === players.length ? 'No one has received this yet.'
-    : left.length ? `${players.length - left.length} of ${players.length} received`
+  const state = left.length === here.length ? 'No one has received this yet.'
+    : left.length ? `${here.length - left.length} of ${here.length} received`
       : 'Everyone has one.';
 
   return h('article', { className: 'poe-card', 'data-orb': orb },
@@ -286,12 +308,13 @@ function orbCard([orb, name, picture, tier]) {
         const range = ranges.find((x) => x.id === p.id);
         return h('button', {
         type: 'button',
-        className: 'poe-pick' + (got[p.id] ? ' is-got' : ''),
+        className: 'poe-pick' + (got[p.id] ? ' is-got' : '') + (p.away ? ' is-away' : ''),
         disabled: off,
         title: `Record that ${p.name} picked this up`,
         'data-key': `${orb}/${p.id}`,
         onclick: () => act((s) => award(s, orb, p.id, 'pickup')),
       }, (got[p.id] ? '✓ ' : '') + p.name,
+      p.away ? h('span', { className: 'poe-range' }, 'away') : null,
       range && ranges.length > 1 && !full ? h('span', { className: 'poe-range', 'data-from': range.from, 'data-to': range.to }, `${range.from}–${range.to}`) : null);
       }),
       top < 100 && !full ? h('span', { className: 'poe-reroll' }, top === 99 ? '100 rerolls' : `${top + 1}–100 reroll`) : null),
@@ -306,16 +329,40 @@ function orbCard([orb, name, picture, tier]) {
     }, full ? 'Clear' : left.length === 1 ? `Give to ${left[0].name}` : 'Pick a random player'));
 }
 
-function renderPlayers(target, players, onRemove, canRemove) {
+function renderPlayers(target, players, onRemove, canRemove, onAway) {
   target.replaceChildren(...players.map((p) => {
     const armed = armedRemoval === p.id;
-    return h('li', {}, p.name, canRemove ? h('button', {
+    return h('li', { className: p.away ? 'is-away' : '' }, p.name, p.away ? h('span', { className: 'poe-range' }, 'away') : null, onAway ? h('button', {
+      type: 'button',
+      className: 'poe-away',
+      disabled: busy || !online || !!rolling,
+      'aria-label': p.away ? `Mark ${p.name} as back` : `Mark ${p.name} as away`,
+      title: p.away ? 'Include them in rolls again' : 'Leave them out of rolls',
+      'data-key': `away/${p.id}`,
+      onclick: () => onAway(p.id, !p.away),
+    }, p.away ? 'Back' : 'Away') : null, canRemove ? h('button', {
       type: 'button',
       className: 'poe-remove',
       'aria-label': armed ? `Confirm removing ${p.name}` : `Remove ${p.name}`,
       'data-key': `remove/${p.id}`,
       onclick: () => onRemove(p.id),
     }, armed ? 'Remove?' : '×') : null);
+  }));
+}
+
+function renderTotals() {
+  const counts = session.counts || {};
+  $('totals').replaceChildren(...playerList(session).map((p) => {
+    const mine = counts[p.id] || {};
+    const owned = ORBS.filter(([orb]) => mine[orb]);
+    const total = owned.reduce((sum, [orb]) => sum + mine[orb], 0);
+    return h('li', {},
+      h('span', { className: 'poe-total-name' }, h('strong', {}, p.name), ` ${total} ${total === 1 ? 'orb' : 'orbs'}`),
+      h('span', { className: 'poe-total-orbs' }, ...(owned.length ? owned.map(([orb, name, picture, tier]) => h('span', {
+        className: 'poe-total', title: `${name}: ${mine[orb]}`,
+      }, h('span', { className: 'poe-icon' },
+        h('img', { src: `${root.dataset.img}${picture}.png`, alt: name }),
+        tier ? h('span', { className: 'poe-tier', 'aria-hidden': 'true' }, tier) : null), `×${mine[orb]}`)) : [h('span', { className: 'poe-hint' }, 'Nothing yet')])));
   }));
 }
 
@@ -345,8 +392,9 @@ function render() {
     if (armedRemoval !== id) { armedRemoval = id; return render(); }
     armedRemoval = null;
     act((s) => removePlayer(s, id));
-  }, playerList(session).length > 2);
+  }, playerList(session).length > 2, (id, away) => act((s) => setAway(s, id, away)));
   $('grid').replaceChildren(...ORBS.map(orbCard));
+  renderTotals();
   $('undo').disabled = busy || !online || !!rolling || !log.length;
   $('log').replaceChildren(...(log.length ? log.map((e) => e.how === 'clear'
     ? h('li', {}, `${ORB_NAME[e.orb]} cleared for a new round`, h('time', {}, ago(e.at)))

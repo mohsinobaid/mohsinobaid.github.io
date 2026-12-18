@@ -66,6 +66,18 @@
 .poe-card.is-new { animation: poe-new 1.6s ease-out; }
 @keyframes poe-new { from { border-color: var(--gold); background: #4a3c1e; } }
 
+.poe-away { min-height: 32px; margin-left: 8px; padding: 0 8px; font-size: 14px; color: var(--ink); background: transparent; border: 1px solid #6b6152; }
+.poe-away:hover:enabled { border-color: var(--gold); }
+.poe-players li.is-away { color: var(--dim); }
+.poe .poe-pick.is-away { color: var(--dim); border-style: dashed; border-color: #4a4338; }
+.poe .poe-section { margin: 32px 0 8px; }
+.poe-totals li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.poe-total-name { min-width: 160px; overflow-wrap: anywhere; }
+.poe-total-orbs { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.poe-total { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.poe-total .poe-icon { width: 32px; height: 32px; }
+.poe-total img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.poe-total .poe-tier { width: 16px; height: 16px; line-height: 16px; font-size: 11px; right: -3px; bottom: -3px; }
 .poe-log-head { display: flex; justify-content: space-between; align-items: center; margin: 32px 0 8px; }
 .poe-log-head h2 { margin: 0; }
 .poe-log li { padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -76,3 +88,4 @@
   .poe-roster .poe-row { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .poe-card.is-new { animation: none; } }
+.poe-totals .poe-hint { margin: 0 !important; }
