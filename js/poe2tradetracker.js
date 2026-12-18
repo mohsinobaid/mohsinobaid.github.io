@@ -116,6 +116,14 @@ function roll(s, orb) {
   award(s, orb, won.id, 'roll', { number, from: won.from, to: won.to });
 }
 
+// Once everyone has an orb, clearing it starts a new round.
+function clear(s, orb) {
+  const prev = received(s, orb);
+  if (missing(s, orb).length) throw new Error('Someone else just changed this orb. Check it and try again.');
+  s.orbs = { ...s.orbs, [orb]: { got: {} } };
+  s.log = [{ id: randomId(8), orb, how: 'clear', at: Date.now(), prev }, ...(s.log || [])].slice(0, LOG_LIMIT);
+}
+
 function undo(s, expectedId) {
   const [last, ...rest] = s.log || [];
   if (!last || last.id !== expectedId) throw new Error('Someone else just changed the session. Check the history and try again.');
@@ -254,14 +262,15 @@ function orbCard([orb, name, picture, tier]) {
   const players = playerList(session);
   const left = missing(session, orb);
   const got = received(session, orb);
-  const last = (session.log || []).find((e) => e.orb === orb);
+  const last = (session.log || []).find((e) => e.orb === orb && e.how !== 'clear');
+  const full = !left.length;
   const off = busy || !online || !!rolling;
   const ranges = allocate(session, orb);
   const top = ranges[ranges.length - 1].to;
   const spin = rolling && rolling.orb === orb ? rolling : null;
   const state = left.length === players.length ? 'No one has received this yet.'
     : left.length ? `${players.length - left.length} of ${players.length} received`
-      : 'Everyone has one. The next one starts a new round.';
+      : 'Everyone has one.';
 
   return h('article', { className: 'poe-card', 'data-orb': orb },
     h('div', { className: 'poe-card-head' },
@@ -283,9 +292,9 @@ function orbCard([orb, name, picture, tier]) {
         'data-key': `${orb}/${p.id}`,
         onclick: () => act((s) => award(s, orb, p.id, 'pickup')),
       }, (got[p.id] ? '✓ ' : '') + p.name,
-      range && ranges.length > 1 ? h('span', { className: 'poe-range', 'data-from': range.from, 'data-to': range.to }, `${range.from}–${range.to}`) : null);
+      range && ranges.length > 1 && !full ? h('span', { className: 'poe-range', 'data-from': range.from, 'data-to': range.to }, `${range.from}–${range.to}`) : null);
       }),
-      top < 100 ? h('span', { className: 'poe-reroll' }, top === 99 ? '100 rerolls' : `${top + 1}–100 reroll`) : null),
+      top < 100 && !full ? h('span', { className: 'poe-reroll' }, top === 99 ? '100 rerolls' : `${top + 1}–100 reroll`) : null),
     h('div', { className: 'poe-roll' + (spin ? ' is-rolling' : '') },
       h('span', { className: 'poe-number', 'aria-hidden': String(!!spin) }, spin ? spin.number : (last && last.number) || '–'),
       h('span', {}, spin ? 'Rolling…'
@@ -293,8 +302,8 @@ function orbCard([orb, name, picture, tier]) {
           : last && last.how === 'roll' ? `${last.name} was the only one left` : 'Rolls a number from 1 to 100')),
     h('button', {
       type: 'button', className: 'poe-btn poe-primary', disabled: off, 'data-key': `${orb}/roll`,
-      onclick: () => act((s) => roll(s, orb)),
-    }, left.length === 1 ? `Give to ${left[0].name}` : 'Pick a random player'));
+      onclick: () => act((s) => (full ? clear(s, orb) : roll(s, orb))),
+    }, full ? 'Clear' : left.length === 1 ? `Give to ${left[0].name}` : 'Pick a random player'));
 }
 
 function renderPlayers(target, players, onRemove, canRemove) {
@@ -339,7 +348,9 @@ function render() {
   }, playerList(session).length > 2);
   $('grid').replaceChildren(...ORBS.map(orbCard));
   $('undo').disabled = busy || !online || !!rolling || !log.length;
-  $('log').replaceChildren(...(log.length ? log.map((e) => h('li', {},
+  $('log').replaceChildren(...(log.length ? log.map((e) => e.how === 'clear'
+    ? h('li', {}, `${ORB_NAME[e.orb]} cleared for a new round`, h('time', {}, ago(e.at)))
+    : h('li', {},
     h('strong', {}, e.name), ` ${e.how === 'roll' ? 'won' : 'picked up'} ${ORB_NAME[e.orb]}${e.number ? ` (rolled ${e.number})` : ''}`,
     h('time', {}, ago(e.at)))) : [h('li', {}, 'Nothing yet. Pickups and rolls appear here.')]));
   if (rolling) paintRoll();
@@ -401,7 +412,8 @@ async function receive(data) {
     }
     session = next;
     render();
-    $('result').textContent = !fresh ? '' : newest.number
+    $('result').textContent = !fresh ? '' : newest.how === 'clear' ? `${ORB_NAME[newest.orb]} cleared`
+      : newest.number
       ? `${newest.name} wins the ${ORB_NAME[newest.orb]} with ${newest.number}`
       : `${newest.name} ${newest.how === 'roll' ? 'gets' : 'picked up'} the ${ORB_NAME[newest.orb]}`;
     const card = fresh && root.querySelector(`[data-orb="${newest.orb}"]`);
