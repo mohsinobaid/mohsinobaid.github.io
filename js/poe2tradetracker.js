@@ -5,8 +5,10 @@ const SUPABASE = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+es
 // [id, name, picture, tier]. The game reuses one picture for every tier of
 // Exalted and Chaos Orbs, so those show their tier number too.
 const ORBS = [
+  ['exalted', 'Exalted Orb', 'exalted', 1],
   ['exalted-2', 'Greater Exalted Orb', 'exalted', 2],
   ['exalted-3', 'Perfect Exalted Orb', 'exalted', 3],
+  ['chaos', 'Chaos Orb', 'chaos', 1],
   ['chaos-2', 'Greater Chaos Orb', 'chaos', 2],
   ['chaos-3', 'Perfect Chaos Orb', 'chaos', 3],
   ['divine', 'Divine Orb', 'divine'],
@@ -16,10 +18,7 @@ const ORBS = [
   ['greater-jewellers', "Greater Jeweller's Orb", 'greater-jewellers'],
   ['perfect-jewellers', "Perfect Jeweller's Orb", 'perfect-jewellers'],
 ];
-const ORB_NAME = {
-  ...Object.fromEntries(ORBS),
-  exalted: 'Exalted Orb', // no longer tracked, but older sessions have it in their history
-};
+const ORB_NAME = Object.fromEntries(ORBS);
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0 or 1
 const CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
 const LOG_LIMIT = 50;
